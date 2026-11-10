@@ -228,11 +228,12 @@ fn make_sdl3webgpu(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *st
 fn make_imgui(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, optimize: std.builtin.OptimizeMode) void {
     const imgui_path = "external/imgui";
 
-    // TODO: check if this is the right file
     exe.root_module.addCMacro("IMGUI_USER_CONFIG", "\"imgui_config.h\"");
 
     if (optimize != .debug) {
         exe.root_module.addCMacro("IMGUI_DISABLE_DEBUG_TOOLS", "");
+    } else {
+        exe.root_module.addCMacro("STB_SPRINTF_NOUNALIGNED", "1"); // debug sanitizer throws off because of *(stbsp__uint32 *)bf = v;
     }
 
     exe.root_module.addCSourceFiles(.{
@@ -383,6 +384,8 @@ fn make_deps(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Buil
     const sdl_make_step = make_sdl(b, exe, translate_c, cpu_count_str);
     make_deps_step.dependOn(sdl_make_step);
 
+    const stb_sprintf = b.dependency("stb_sprintf", .{});
+    exe.root_module.addIncludePath(stb_sprintf.path(""));
     make_imgui(b, exe, translate_c, optimize);
     make_sdl3webgpu(b, exe, translate_c);
 
