@@ -16,8 +16,6 @@ var C_FLAGS_ARR: []const []const u8 = undefined;
 
 var IS_NATIVE_BUILD: bool = undefined;
 
-var cwd = std.Io.Dir.cwd();
-
 inline fn join(b: *std.Build, str_a: []const u8, str_b: []const u8) []u8 {
     return b.pathJoin(&[_][]const u8{ str_a, str_b });
 }
@@ -26,7 +24,7 @@ inline fn path_join(b: *std.Build, str_a: []const u8, str_b: []const u8) std.Bui
     return b.path(join(b, str_a, str_b));
 }
 
-fn make_sdl(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, cpu_count: []const u8) *std.Build.Step {
+fn make_sdl(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, cpu_count: []const u8, submodules: *std.Build.Step) *std.Build.Step {
     const sdl_src_dir = "external/SDL3";
     const sdl_build_dir = join(b, sdl_src_dir ++ "/build", CMAKE_BUILD_TYPE);
 
@@ -79,6 +77,7 @@ fn make_sdl(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build
 
     const sdl_make_cmd = b.addSystemCommand(&.{ "cmake", "--build", sdl_build_dir, "--config", CMAKE_BUILD_TYPE, "--", "-j", cpu_count });
 
+    sdl_cmake_cmd.step.dependOn(submodules);
     sdl_make_cmd.step.dependOn(&sdl_cmake_cmd.step);
 
     // exe.root_module.addIncludePath(b.path(sdl_src_dir ++ "/include"));
@@ -89,7 +88,7 @@ fn make_sdl(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build
     return &sdl_make_cmd.step;
 }
 
-fn make_wgpu_native(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, optimize: std.builtin.OptimizeMode) *std.Build.Step {
+fn make_wgpu_native(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, optimize: std.builtin.OptimizeMode, submodules: *std.Build.Step) *std.Build.Step {
     const wgpu_native_dir = "external/wgpu-native";
     const wgpu_native_cargo_toml = wgpu_native_dir ++ "/Cargo.toml";
 
@@ -115,34 +114,19 @@ fn make_wgpu_native(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *s
     }
 
     const ffi_dir = wgpu_native_dir ++ "/ffi";
-    const webgpu_headers_dir = ffi_dir ++ "/webgpu";
+    const headers = b.addWriteFiles();
+    _ = headers.addCopyFile(b.path(ffi_dir ++ "/wgpu.h"), "webgpu/wgpu.h");
+    _ = headers.addCopyFile(b.path(ffi_dir ++ "/webgpu-headers/webgpu.h"), "webgpu/webgpu.h");
+    headers.step.dependOn(submodules);
 
-    cwd.createDir(b.graph.io, webgpu_headers_dir, .default_dir) catch |err| {
-        switch (err) {
-            std.Io.Dir.CreateDirError.PathAlreadyExists => {},
-            else => {
-                std.debug.print("Error creating directory: {s}\n", .{webgpu_headers_dir});
-                std.process.exit(1);
-            },
-        }
-    };
+    exe.root_module.addIncludePath(headers.getDirectory());
+    translate_c.addIncludePath(headers.getDirectory());
 
-    cwd.copyFile(ffi_dir ++ "/wgpu.h", cwd, webgpu_headers_dir ++ "/wgpu.h", b.graph.io, .{ .make_path = false, .permissions = .default_file, .replace = true }) catch {
-        std.debug.print("Error copying wgpu.h file\n", .{});
-        std.process.exit(1);
-    };
-    cwd.copyFile(ffi_dir ++ "/webgpu-headers/webgpu.h", cwd, webgpu_headers_dir ++ "/webgpu.h", b.graph.io, .{ .make_path = false, .permissions = .default_file, .replace = true }) catch {
-        std.debug.print("Error copying webgpu.h file\n", .{});
-        std.process.exit(1);
-    };
-
-    exe.root_module.addIncludePath(b.path(wgpu_native_dir ++ "/ffi"));
-    translate_c.addIncludePath(b.path(wgpu_native_dir ++ "/ffi"));
-
+    wgpu_native_make_cmd.step.dependOn(&headers.step);
     return &wgpu_native_make_cmd.step;
 }
 
-fn make_dawn(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, cpu_count: []const u8) *std.Build.Step {
+fn make_dawn(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, cpu_count: []const u8, submodules: *std.Build.Step) *std.Build.Step {
     const dawn_src_dir = "external/dawn";
     const dawn_build_dir = join(b, dawn_src_dir ++ "/build", CMAKE_BUILD_TYPE);
 
@@ -200,6 +184,7 @@ fn make_dawn(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Buil
         "Ninja",
     });
 
+    fetch_dawn_deps_cmd.step.dependOn(submodules);
     dawn_cmake_cmd.step.dependOn(&fetch_dawn_deps_cmd.step);
 
     const dawn_make_cmd = b.addSystemCommand(&.{ "cmake", "--build", dawn_build_dir, "--config", CMAKE_BUILD_TYPE, "--", "-j", cpu_count });
@@ -257,7 +242,7 @@ fn make_imgui(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Bui
     translate_c.addIncludePath(b.path(imgui_path ++ "/backends"));
 }
 
-fn make_dear_bindings(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC) *std.Build.Step {
+fn make_dear_bindings(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, submodules: *std.Build.Step) *std.Build.Step {
     const dear_bindings_path = "external/dear_bindings";
     const dear_bindings_script = dear_bindings_path ++ "/dear_bindings.py";
     const venv_path = dear_bindings_path ++ "/.venv";
@@ -268,16 +253,8 @@ fn make_dear_bindings(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: 
     const imgui_h_path = imgui_path ++ "/imgui.h";
     const imgui_config_path = "external/imgui_config/imgui_config.h";
 
-    cwd.createDir(b.graph.io, backends_output_path, .default_dir) catch |err| {
-        switch (err) {
-            // TODO: make it so if it's already done, don't do it again
-            std.Io.Dir.CreateDirError.PathAlreadyExists => {},
-            else => {
-                std.debug.print("Error creating directory: {s}\n", .{backends_output_path});
-                std.process.exit(1);
-            },
-        }
-    };
+    const create_output_dir = b.addSystemCommand(&.{ "mkdir", "-p", backends_output_path });
+    create_output_dir.step.dependOn(submodules);
 
     const create_venv_cmd = b.addSystemCommand(&.{ "python3", "-m", "venv", venv_path });
 
@@ -289,6 +266,7 @@ fn make_dear_bindings(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: 
 
     const gen_wgpu_bindings = b.addSystemCommand(&.{ python_path, dear_bindings_script, "--backend", "--include", imgui_h_path, "--imconfig-path", imgui_config_path, "-o", backends_output_path ++ "/dcimgui_impl_wgpu", imgui_path ++ "/backends/imgui_impl_wgpu.h" });
 
+    create_venv_cmd.step.dependOn(&create_output_dir.step);
     install_python_deps_cmd.step.dependOn(&create_venv_cmd.step);
     gen_dcimgui_bindings.step.dependOn(&install_python_deps_cmd.step);
     gen_sdl3_bindings.step.dependOn(&install_python_deps_cmd.step);
@@ -318,70 +296,30 @@ const WebGPUBackend = enum {
     @"wgpu-native",
 };
 
-// TODO: make downloading submodules parallel, see if adding something as a step is done in parallel or not
-fn download_submodules(b: *std.Build, cpu_count: []const u8, webgpu_backend: WebGPUBackend) void {
-    var recursive = std.process.spawn(
-        b.graph.io,
-        .{ .argv = &.{
-            "git",
-            "submodule",
-            "update",
-            "--init",
-            "--recursive",
-            "--recommend-shallow",
-            "-j",
-            cpu_count,
-            "external/SDL3",
-            "external/imgui",
-            "external/dear_bindings",
-
-            "external/sdl3webgpu",
-        } },
-    ) catch @panic("Couldn't spawn git process to download submodules...");
-
-    _ = recursive.wait(b.graph.io) catch @panic("Couldn't download git submodules...");
-
-    switch (webgpu_backend) {
-        .dawn => {
-            var webgpu_backend_cmd = std.process.spawn(
-                b.graph.io,
-                .{ .argv = &.{ "git", "submodule", "update", "--init", "--recommend-shallow", "-j", cpu_count, "external/dawn" } },
-            ) catch @panic("Couldn't spawn git process to download submodules...");
-
-            _ = webgpu_backend_cmd.wait(b.graph.io) catch @panic("Couldn't download git submodules...");
-        },
-        .@"wgpu-native" => {
-            var webgpu_backend_cmd = std.process.spawn(
-                b.graph.io,
-                .{ .argv = &.{ "git", "submodule", "update", "--init", "--recommend-shallow", "-j", cpu_count, "external/wgpu-native" } },
-            ) catch @panic("Couldn't spawn git process to download submodules...");
-            _ = webgpu_backend_cmd.wait(b.graph.io) catch @panic("Couldn't download git submodules...");
-
-            const wgpu_native_dir: std.process.Child.Cwd = .{ .path = "external/wgpu-native" };
-            var wgpu_native_webgpu_headers_cmd = std.process.spawn(
-                b.graph.io,
-                .{ .argv = &.{ "git", "submodule", "update", "--init", "--recommend-shallow", "-j", cpu_count, "ffi/webgpu-headers" }, .cwd = wgpu_native_dir },
-            ) catch @panic("Couldn't spawn git process to download submodules...");
-            _ = wgpu_native_webgpu_headers_cmd.wait(b.graph.io) catch @panic("Couldn't download git submodules...");
-        },
-    }
-}
-
-// TODO: make this function more efficient by not running commands every time, and by doing things in parallel
+// TODO: avoid running external build commands when their outputs are up to date.
 fn make_deps(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Build.Step.TranslateC, optimize: std.builtin.OptimizeMode) void {
-    const cpu_count: usize = std.Thread.getCpuCount() catch 1;
-
-    var buf: [2]u8 = undefined;
-    const cpu_count_str = std.fmt.bufPrint(&buf, "{}", .{cpu_count}) catch "1";
+    const cpu_count_str = b.fmt("{d}", .{std.Thread.getCpuCount() catch 1});
 
     const webgpu_backend = b.option(WebGPUBackend, "webgpu-backend", "WebGPU Implementation to use: dawn or wgpu-native (default: wgpu-native)") orelse .@"wgpu-native";
 
     std.debug.print("Building with '{s}' webgpu backend.\nSee the '-Dwebgpu-backend' option for other values.\n\n", .{@tagName(webgpu_backend)});
 
     const make_deps_step = b.step("make-deps", "Make dependencies (SDL3, ImGui, Dawn, Wgpu-Native)");
-    download_submodules(b, cpu_count_str, webgpu_backend);
+    const common_submodules = b.addSystemCommand(&.{
+        "git",           "submodule",      "update",                 "--init",              "--recursive", "--recommend-shallow", "-j", cpu_count_str,
+        "external/SDL3", "external/imgui", "external/dear_bindings", "external/sdl3webgpu",
+    });
 
-    const sdl_make_step = make_sdl(b, exe, translate_c, cpu_count_str);
+    const backend_submodule = b.addSystemCommand(&.{
+        "git", "submodule", "update", "--init", "--recommend-shallow", "-j", cpu_count_str,
+        switch (webgpu_backend) {
+            .dawn => "external/dawn",
+            .@"wgpu-native" => "external/wgpu-native",
+        },
+    });
+    backend_submodule.step.dependOn(&common_submodules.step);
+
+    const sdl_make_step = make_sdl(b, exe, translate_c, cpu_count_str, &common_submodules.step);
     make_deps_step.dependOn(sdl_make_step);
 
     const stb_sprintf = b.dependency("stb_sprintf", .{});
@@ -389,23 +327,32 @@ fn make_deps(b: *std.Build, exe: *std.Build.Step.Compile, translate_c: *std.Buil
     make_imgui(b, exe, translate_c, optimize);
     make_sdl3webgpu(b, exe, translate_c);
 
-    const make_dear_bindings_step = make_dear_bindings(b, exe, translate_c);
+    const make_dear_bindings_step = make_dear_bindings(b, exe, translate_c, &common_submodules.step);
     make_deps_step.dependOn(make_dear_bindings_step);
 
     switch (webgpu_backend) {
         .@"wgpu-native" => {
-            const wgpu_native_make_step = make_wgpu_native(b, exe, translate_c, optimize);
+            const headers_submodule = b.addSystemCommand(&.{
+                "git",                 "-C", "external/wgpu-native", "submodule",          "update", "--init",
+                "--recommend-shallow", "-j", cpu_count_str,          "ffi/webgpu-headers",
+            });
+            headers_submodule.step.dependOn(&backend_submodule.step);
+
+            const wgpu_native_make_step = make_wgpu_native(b, exe, translate_c, optimize, &headers_submodule.step);
             make_deps_step.dependOn(wgpu_native_make_step);
 
             exe.root_module.addCMacro("IMGUI_IMPL_WEBGPU_BACKEND_WGPU", "");
         },
         .dawn => {
-            const dawn_make_step = make_dawn(b, exe, translate_c, cpu_count_str);
+            const dawn_make_step = make_dawn(b, exe, translate_c, cpu_count_str, &backend_submodule.step);
             make_deps_step.dependOn(dawn_make_step);
 
             exe.root_module.addCMacro("IMGUI_IMPL_WEBGPU_BACKEND_DAWN", "");
         },
     }
+
+    exe.step.dependOn(make_deps_step);
+    translate_c.step.dependOn(make_deps_step);
 }
 
 pub fn build(b: *std.Build) !void {

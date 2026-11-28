@@ -35,12 +35,12 @@ This project has the following build dependencies:
 git clone https://github.com/lucascompython/particle-simulation-2d.git
 cd particle-simulation-2d
 
-zig build make-deps # Will fetch the submodules and build the dependencies (SDL3, ImGui, Dawn, Wgpu-Native)
-
 zig build run
 # OR
-zig build run -Doptimize=ReleaseFast # for release build
+zig build run -Doptimize=fast # for release build
 ```
+
+`zig build` and `zig build run` fetch the submodules and build the dependencies for the selected WebGPU backend. Run `zig build make-deps` to prepare just the dependencies.
 
 ## TODO:
 - Add Web support
